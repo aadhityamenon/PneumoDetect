@@ -24,7 +24,6 @@ from tensorflow.keras.applications import VGG16, VGG19, ResNet50, DenseNet121
 from tensorflow.keras import optimizers
 
 from scikeras.wrappers import KerasClassifier
-from imgaug import augmenters as iaa
 
 # (optional) pyngrok for launching streamlit if you use that part
 from pyngrok import ngrok
@@ -43,24 +42,38 @@ def augment(data, augmenter):
     else:
         raise ValueError("Data must be 3D (H,W,C) or 4D (N,H,W,C).")
 
+def _iaa():
+    """Import imgaug only when augmentation is used. imgaug is unmaintained and
+    fails to import on NumPy 2 (which current TensorFlow requires), so importing
+    it at the top would stop the whole script, including training, from running."""
+    try:
+        from imgaug import augmenters as iaa
+    except (ImportError, AttributeError) as e:
+        raise ImportError(
+            "The augmentation helpers need imgaug, which does not work with NumPy 2. "
+            "Run them in a separate environment with numpy<2 (and a TensorFlow version "
+            f"that supports it). Details: {e}"
+        ) from e
+    return iaa
+
 def rotate(data, angle):
-    fun = iaa.Affine(rotate=angle)
+    fun = _iaa().Affine(rotate=angle)
     return augment(data, fun)
 
 def shear(data, shear_val):
-    fun = iaa.Affine(shear=shear_val)
+    fun = _iaa().Affine(shear=shear_val)
     return augment(data, fun)
 
 def scale(data, scale_val):
-    fun = iaa.Affine(scale=scale_val)
+    fun = _iaa().Affine(scale=scale_val)
     return augment(data, fun)
 
 def flip_left_right(data, prob):
-    fun = iaa.Fliplr(p=prob)
+    fun = _iaa().Fliplr(p=prob)
     return augment(data, fun)
 
 def flip_up_down(data, prob):
-    fun = iaa.Flipud(p=prob)
+    fun = _iaa().Flipud(p=prob)
     return augment(data, fun)
 
 def remove_color(data, channel):
