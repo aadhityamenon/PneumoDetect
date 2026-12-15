@@ -1,0 +1,19 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Trained models (the app downloads model_new.keras from Google Drive on first run)
+model_new.keras
+model.keras
+*.part
+
+# Dataset downloaded by cleaned_script.py
+image_data.npy
+metadata.csv
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+.ipynb_checkpoints/
