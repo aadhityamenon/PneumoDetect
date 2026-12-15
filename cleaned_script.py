@@ -3,6 +3,7 @@ os.environ['TF_NUM_INTEROP_THREADS'] = '1'
 os.environ['TF_NUM_INTRAOP_THREADS'] = '1'
 import random
 import time
+import urllib.request
 
 import gdown
 import numpy as np
@@ -160,6 +161,18 @@ def plot_one_image(data, labels=None, index=None, image_shape=(64, 64, 3)):
     plt.imshow(plot_img)
     plt.show()
 
+def download_file(url, path):
+    """Download url to path. Writes to a temp file first so a failed or
+    interrupted download never leaves a partial file at path."""
+    tmp_path = path + '.part'
+    try:
+        urllib.request.urlretrieve(url, tmp_path)
+        os.replace(tmp_path, path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
+
 def combine_data(data_list, labels_list):
     return np.concatenate(data_list, axis=0), np.concatenate(labels_list, axis=0)
 
@@ -272,6 +285,8 @@ if __name__ == "__main__":
     image_data_path = './image_data.npy'
     metadata_path = './metadata.csv'
     image_shape = (64, 64, 3)
+    # Must match MODEL_PATH in app.py, so a retrained model is what the app serves
+    model_path = 'model_new.keras'
 
     nn_params = {
         'input_shape': image_shape,
@@ -283,10 +298,10 @@ if __name__ == "__main__":
     # --- Data Download and Load ---
     if not os.path.exists(metadata_path):
         print("Downloading metadata...")
-        os.system(f"wget -q -O {metadata_path} '{metadata_url}'")
+        download_file(metadata_url, metadata_path)
     if not os.path.exists(image_data_path):
-        print("Downloading image data...")
-        os.system(f"wget -q -O {image_data_path} '{image_data_url}'")
+        print("Downloading image data (~140 MB)...")
+        download_file(image_data_url, image_data_path)
 
     _all_data = np.load(image_data_path)
     _metadata = get_metadata(metadata_path, ['train', 'test'])
@@ -303,9 +318,9 @@ if __name__ == "__main__":
         return TransferClassifier('VGG16', nn_params)
 
     # --- Training Setup ---
-    # ModelCheckpoint will save the best model weights to model.keras
+    # ModelCheckpoint saves the model from the epoch with the best validation accuracy
     checkpoint = ModelCheckpoint(
-        'model.keras',
+        model_path,
         monitor='val_accuracy',
         save_best_only=True,
         verbose=1,
@@ -330,8 +345,10 @@ if __name__ == "__main__":
     plot_acc(history)
 
     # --- Final Evaluation ---
-    # We evaluate the performance of the model from the last epoch
-    final_score = clf.score(X_test_full, y_test_full)
-    print(f"\nFinal Test Accuracy (last epoch): {final_score:.4f}")
+    # Evaluate the saved best checkpoint (the model the app will serve),
+    # not the in-memory model from the last epoch.
+    best_model = tf.keras.models.load_model(model_path)
+    test_loss, test_acc = best_model.evaluate(X_test_full, y_test_full, verbose=0)
+    print(f"\nTest accuracy of saved best model: {test_acc:.4f} (loss {test_loss:.4f})")
 
-    print("\nTraining complete. The best model is saved as model.keras, ready for deployment.")
+    print(f"\nTraining complete. The best model is saved as {model_path}; the app will use it on next start.")
