@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PneumoDetect</title>
+  <meta name="description" content="Upload a chest X-ray and PneumoDetect, a student machine-learning project, checks it for signs of pneumonia and shows which areas drove the result.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: light-dark(#ffffff, #0f1113);
+      --ink: light-dark(#111315, #eceef0);
+      --muted: light-dark(#5a6068, #9aa1a9);
+      --line: light-dark(#e3e5e8, #2a2e33);
+      --soft: light-dark(#f1f2f4, #1b1e22);
+      --film: #0b0d0f;
+      --film-ink: #c9d2da;
+      --accent: light-dark(#d4322c, #ff6a5f);
+    }
+    * { box-sizing: border-box; min-width: 0; }
+    body {
+      margin: 0; background: var(--bg); color: var(--ink);
+      font: 16px/1.55 Archivo, system-ui, -apple-system, "Segoe UI", sans-serif;
+      overflow-x: clip;
+    }
+    header, main, footer { padding-inline: max(5vw, 16px); }
+    header { display: flex; align-items: center; gap: 10px; padding-block: 22px; border-bottom: 1px solid var(--line); }
+    header svg { width: 28px; height: 28px; color: var(--accent); flex: none; }
+    header span { font-weight: 800; font-size: 19px; letter-spacing: -0.01em; }
+
+    main {
+      display: grid; gap: clamp(24px, 4vw, 56px); align-items: start;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+      max-width: 1240px; margin: 0 auto; padding-block: clamp(28px, 5vw, 64px);
+    }
+    @media (max-width: 820px) { main { grid-template-columns: minmax(0, 1fr); } }
+    @media (min-width: 821px) { main > section { padding-top: clamp(0px, 4vw, 48px); } }
+
+    h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.05; font-weight: 800; letter-spacing: -0.02em; margin: 0 0 16px; }
+    .lede { font-size: 17px; color: var(--muted); margin: 0 0 28px; max-width: 34em; }
+    h2 { font-size: 15px; font-weight: 700; margin: 0 0 10px; }
+
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+    button, .pick {
+      font: inherit; font-weight: 700; font-size: 16px; min-height: 48px; padding: 0 22px;
+      border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    }
+    button:disabled { opacity: .35; cursor: not-allowed; }
+    #analyze { background: var(--ink); color: var(--bg); border: 0; }
+    .pick { background: transparent; color: var(--ink); border: 1.5px solid var(--ink); }
+    button:focus-visible, .pick:focus-within, #viewer:focus-visible, input[type=range]:focus-visible {
+      outline: 3px solid var(--accent); outline-offset: 3px;
+    }
+    #file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+    .samples { margin-top: 32px; }
+    .samples p { margin: 0 0 10px; color: var(--muted); font-size: 15px; }
+    #sample-list { display: flex; flex-wrap: wrap; gap: 10px; }
+    #sample-list button {
+      padding: 0; width: 60px; height: 60px; min-height: 0; border: 2px solid transparent;
+      border-radius: 6px; overflow: hidden; background: var(--film);
+    }
+    #sample-list button:hover { border-color: var(--muted); }
+    #sample-list button[aria-pressed=true] { border-color: var(--ink); }
+    #sample-list img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    #result { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); }
+    #result[hidden] { display: none; }
+    #result .verdict { font-size: clamp(24px, 3vw, 30px); font-weight: 800; line-height: 1.15; margin: 0 0 6px; }
+    #result.pos .verdict { color: var(--accent); }
+    #result p { margin: 0; color: var(--muted); }
+    #truth { margin-top: 12px !important; padding: 10px 14px; background: var(--soft); border-radius: 6px; color: var(--ink) !important; }
+    #truth[hidden] { display: none; }
+
+    /* The viewer: a radiology-style film panel that is also the drop target */
+    #viewer {
+      position: relative; background: var(--film); color: var(--film-ink);
+      border-radius: 10px; aspect-ratio: 1 / 1; max-height: 74vh; width: 100%;
+      display: grid; place-items: center; overflow: hidden; cursor: pointer;
+      outline: 2px solid transparent; touch-action: none;
+    }
+    #viewer.loaded { cursor: default; }
+    #viewer.zoomed { cursor: grab; }
+    #viewer.dragging { cursor: grabbing; }
+    #viewer.over { outline-color: var(--accent); }
+    #viewer.pos { outline: 3px solid var(--accent); }
+    #stage { position: absolute; transform-origin: center; display: none; }
+    .loaded #stage { display: block; }
+    #preview, #heat { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select: none; -webkit-user-drag: none; }
+    #heat { pointer-events: none; }
+    #heat[hidden] { display: none; }
+    .empty { text-align: center; padding: 24px; }
+    .empty svg { width: min(46%, 220px); height: auto; opacity: .55; }
+    .empty b { display: block; font-size: 18px; margin-top: 18px; color: #fff; }
+    .empty small { font-size: 14px; opacity: .7; }
+    .tick { position: absolute; width: 22px; height: 22px; border: 0 solid rgba(201,210,218,.45); }
+    .tl { top: 14px; left: 14px; border-top-width: 2px; border-left-width: 2px; }
+    .tr { top: 14px; right: 14px; border-top-width: 2px; border-right-width: 2px; }
+    .bl { bottom: 14px; left: 14px; border-bottom-width: 2px; border-left-width: 2px; }
+    .br { bottom: 14px; right: 14px; border-bottom-width: 2px; border-right-width: 2px; }
+    #meta { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 24px); font-size: 13px;
+            background: rgba(0,0,0,.65); color: #e6ebef; padding: 3px 8px; border-radius: 4px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #clear {
+      position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; padding: 0;
+      border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff; font-size: 26px; line-height: 1;
+    }
+    #clear:hover { background: rgba(0,0,0,.8); }
+    #clear[hidden], #meta[hidden], .loaded .tick, .loaded .empty { display: none; }
+
+    /* Viewer tools */
+    #tools { border: 0; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+    #tools:disabled { opacity: .45; }
+    .group { display: flex; align-items: center; gap: 6px; }
+    #tools button {
+      min-height: 44px; padding: 0 14px; font-size: 15px; background: var(--soft);
+      color: var(--ink); border: 1px solid var(--line);
+    }
+    #tools button.icon { width: 44px; padding: 0; font-size: 22px; }
+    #tools button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    #zoom-level { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; font-size: 15px; }
+    .slider { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 15px; }
+    .slider input { width: 120px; accent-color: var(--ink); }
+    #legend { margin: 12px 0 0; font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+    #legend[hidden] { display: none; }
+    #legend i { flex: none; width: 72px; height: 10px; border-radius: 5px;
+                background: linear-gradient(90deg, rgba(255,214,0,0), rgb(255,214,0) 35%, rgb(230,40,30)); }
+
+    footer { border-top: 1px solid var(--line); padding-block: 22px; color: var(--muted); font-size: 14px; }
+    footer p { max-width: 1240px; margin: 0 auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <!-- Mark: a simple pair of lungs -->
+    <svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+      <path d="M15 4h2v9.5c0 1.2.7 2.1 1.8 2.6l-.8 1.8C16.9 17.4 16.3 16.8 16 16c-.3.8-.9 1.4-2 1.9l-.8-1.8c1.1-.5 1.8-1.4 1.8-2.6z"/>
+      <path d="M12.4 9.2c1 .4 1.6 1.4 1.6 2.5V26c0 1.3-1.2 2.2-2.5 1.9L6 26.6C4.3 26.2 3 24.6 3 22.8 3 16.4 6.4 10.6 10.3 9.2c.7-.3 1.4-.3 2.1 0z"/>
+      <path d="M19.6 9.2c-1 .4-1.6 1.4-1.6 2.5V26c0 1.3 1.2 2.2 2.5 1.9l5.5-1.3c1.7-.4 3-2 3-3.8 0-6.4-3.4-12.2-7.3-13.6-.7-.3-1.4-.3-2.1 0z"/>
+    </svg>
+    <span>PneumoDetect</span>
+  </header>
+
+  <main>
+    <section>
+      <h1>Check a chest X&#8209;ray for pneumonia</h1>
+      <p class="lede">Upload a frontal chest X-ray (JPG or PNG). A neural network trained on labelled
+        X-rays looks for the patterns that pneumonia leaves in the lungs, and shows you where it looked.</p>
+
+      <div class="actions">
+        <label class="pick">
+          <input type="file" id="file" accept="image/jpeg,image/png">
+          <span id="pick-text">Choose image</span>
+        </label>
+        <button id="analyze" disabled>Analyze</button>
+      </div>
+
+      <div id="result" role="status" aria-live="polite" hidden>
+        <p class="verdict" id="verdict"></p>
+        <p id="explain"></p>
+        <p id="truth" hidden></p>
+      </div>
+
+      <div class="samples">
+        <h2>No X-ray handy?</h2>
+        <p>Try one from the model's test set. Each is labelled, so you can see if the model gets it right.</p>
+        <div id="sample-list"></div>
+      </div>
+    </section>
+
+    <div>
+      <div id="viewer" tabindex="0" role="button" aria-label="Choose or drop a chest X-ray image">
+        <span class="tick tl"></span><span class="tick tr"></span><span class="tick bl"></span><span class="tick br"></span>
+        <div class="empty">
+          <!-- Outline of a rib cage, as on a blank lightbox -->
+          <svg viewBox="0 0 200 200" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+            <path d="M100 30v140"/>
+            <path d="M96 50c-22 0-44 8-58 22M104 50c22 0 44 8 58 22"/>
+            <path d="M96 70c-24 0-48 10-62 26M104 70c24 0 48 10 62 26"/>
+            <path d="M96 90c-26 0-50 12-64 30M104 90c26 0 50 12 64 30"/>
+            <path d="M96 110c-26 0-50 12-62 32M104 110c26 0 50 12 62 32"/>
+            <path d="M96 130c-24 0-44 12-54 30M104 130c24 0 44 12 54 30"/>
+            <path d="M70 34c-14 2-26 8-34 16M130 34c14 2 26 8 34 16"/>
+          </svg>
+          <b>Drop an X-ray here</b>
+          <small>or click to choose a file</small>
+        </div>
+        <div id="stage">
+          <img id="preview" alt="Selected chest X-ray" draggable="false">
+          <canvas id="heat" hidden></canvas>
+        </div>
+        <span id="meta" hidden></span>
+        <button id="clear" type="button" aria-label="Remove image" title="Remove image" hidden>&times;</button>
+      </div>
+
+      <fieldset id="tools" disabled aria-label="Viewer tools">
+        <div class="group">
+          <button type="button" class="icon" id="zoom-out" aria-label="Zoom out">&minus;</button>
+          <span id="zoom-level" aria-live="polite">100%</span>
+          <button type="button" class="icon" id="zoom-in" aria-label="Zoom in">+</button>
+          <button type="button" id="reset">Reset</button>
+        </div>
+        <div class="group">
+          <button type="button" id="invert" aria-pressed="false">Invert</button>
+          <button type="button" id="heat-toggle" aria-pressed="false" disabled>Heatmap</button>
+        </div>
+        <label class="slider" for="brightness">Brightness <input type="range" id="brightness" min="40" max="200" value="100"></label>
+        <label class="slider" for="contrast">Contrast <input type="range" id="contrast" min="40" max="250" value="100"></label>
+      </fieldset>
+      <p id="legend" hidden><i></i>Highlighted areas influenced the result the most.</p>
+    </div>
+  </main>
+
+  <footer>
+    <p>PneumoDetect is a student machine-learning project (VGG16 transfer learning, 83% accuracy on
+      400 held-out test images). It is not a medical device: its results are not a diagnosis and
+      must not be used for clinical decisions.</p>
+  </footer>
+
+<script>
+{
+  // Six X-rays from the model's test set (never seen in training), alternating labels.
+  const SAMPLES = [
+    { file: 'samples/sample1.png', pneumonia: true },
+    { file: 'samples/sample2.png', pneumonia: false },
+    { file: 'samples/sample3.png', pneumonia: true },
+    { file: 'samples/sample4.png', pneumonia: false },
+    { file: 'samples/sample5.png', pneumonia: true },
+    { file: 'samples/sample6.png', pneumonia: false },
+  ];
+  const MIN_ZOOM = 1, MAX_ZOOM = 6;
+
+  const $ = id => document.getElementById(id);
+  const fileInput = $('file'), viewer = $('viewer'), stage = $('stage'), preview = $('preview');
+  const heat = $('heat'), meta = $('meta'), clearBtn = $('clear'), analyze = $('analyze');
+  const result = $('result'), truth = $('truth'), pickText = $('pick-text'), tools = $('tools');
+  const heatToggle = $('heat-toggle'), invertBtn = $('invert'), legend = $('legend');
+  const brightness = $('brightness'), contrast = $('contrast'), sampleList = $('sample-list');
+
+  let selected = null;      // the File being viewed
+  let sample = null;        // the SAMPLES entry, if the image is a sample
+  let heatmap = null;       // Grad-CAM grid from the server
+  let view = { zoom: 1, x: 0, y: 0 };
+  let fit = { w: 0, h: 0 };
+
+  sampleList.innerHTML = SAMPLES.map((s, i) =>
+    `<button type="button" data-i="${i}" aria-pressed="false" aria-label="Sample X-ray ${i + 1}">` +
+    `<img src="${s.file}" alt=""></button>`).join('');
+
+  /* ---------- Layout, zoom and pan ---------- */
+
+  // Size the stage to the image's fitted ("contain") size, so the heatmap lines up with it
+  function layout() {
+    if (!preview.naturalWidth) return;
+    const ar = preview.naturalWidth / preview.naturalHeight;
+    const vw = viewer.clientWidth, vh = viewer.clientHeight;
+    fit.w = Math.min(vw, vh * ar);
+    fit.h = fit.w / ar;
+    stage.style.width = fit.w + 'px';
+    stage.style.height = fit.h + 'px';
+    drawHeat();
+    applyView();
+  }
+
+  function applyView() {
+    // Keep the image covering the centre: limit panning to the zoomed overflow
+    const maxX = fit.w * (view.zoom - 1) / 2, maxY = fit.h * (view.zoom - 1) / 2;
+    view.x = Math.max(-maxX, Math.min(maxX, view.x));
+    view.y = Math.max(-maxY, Math.min(maxY, view.y));
+    stage.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
+    $('zoom-level').textContent = Math.round(view.zoom * 100) + '%';
+    viewer.classList.toggle('zoomed', view.zoom > 1);
+  }
+
+  function setZoom(z) {
+    const old = view.zoom;
+    view.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+    // Scale the pan with the zoom so the same spot stays in the middle
+    view.x *= view.zoom / old;
+    view.y *= view.zoom / old;
+    applyView();
+  }
+
+  function applyFilters() {
+    const inv = invertBtn.getAttribute('aria-pressed') === 'true';
+    preview.style.filter = `brightness(${brightness.value}%) contrast(${contrast.value}%)${inv ? ' invert(1)' : ''}`;
+  }
+
+  function resetView() {
+    view = { zoom: 1, x: 0, y: 0 };
+    brightness.value = 100;
+    contrast.value = 100;
+    invertBtn.setAttribute('aria-pressed', 'false');
+    applyFilters();
+    applyView();
+  }
+
+  new ResizeObserver(layout).observe(viewer);
+  preview.addEventListener('load', layout);
+
+  $('zoom-in').addEventListener('click', () => setZoom(view.zoom * 1.25));
+  $('zoom-out').addEventListener('click', () => setZoom(view.zoom / 1.25));
+  $('reset').addEventListener('click', resetView);
+  invertBtn.addEventListener('click', () => {
+    invertBtn.setAttribute('aria-pressed', String(invertBtn.getAttribute('aria-pressed') !== 'true'));
+    applyFilters();
+  });
+  brightness.addEventListener('input', applyFilters);
+  contrast.addEventListener('input', applyFilters);
+
+  viewer.addEventListener('wheel', e => {
+    if (!selected) return;
+    e.preventDefault();
+    setZoom(view.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+  }, { passive: false });
+
+  let drag = null;
+  viewer.addEventListener('pointerdown', e => {
+    if (!selected || view.zoom <= 1 || e.target === clearBtn) return;
+    drag = { x: e.clientX - view.x, y: e.clientY - view.y };
+    viewer.setPointerCapture(e.pointerId);
+    viewer.classList.add('dragging');
+  });
+  viewer.addEventListener('pointermove', e => {
+    if (!drag) return;
+    view.x = e.clientX - drag.x;
+    view.y = e.clientY - drag.y;
+    applyView();
+  });
+  const endDrag = () => { drag = null; viewer.classList.remove('dragging'); };
+  viewer.addEventListener('pointerup', endDrag);
+  viewer.addEventListener('pointercancel', endDrag);
+  viewer.addEventListener('dblclick', () => { if (selected) { view = { zoom: 1, x: 0, y: 0 }; applyView(); } });
+
+  /* ---------- Heatmap ---------- */
+
+  // Colour ramp: transparent for low values, through yellow to red for the strongest
+  function heatColour(v) {
+    const t = Math.max(0, Math.min(1, v));
+    const r = 255 + (230 - 255) * t, g = 214 + (40 - 214) * t, b = 0 + 30 * t;
+    const a = Math.max(0, (t - 0.35) / 0.65) * 0.75;
+    return [r, g, b, a * 255];
+  }
+
+  function drawHeat() {
+    if (!heatmap || !fit.w) return;
+    const rows = heatmap.length, cols = heatmap[0].length;
+    const small = document.createElement('canvas');
+    small.width = cols; small.height = rows;
+    const sctx = small.getContext('2d');
+    const img = sctx.createImageData(cols, rows);
+    heatmap.flat().forEach((v, i) => img.data.set(heatColour(v), i * 4));
+    sctx.putImageData(img, 0, 0);
+
+    const dpr = window.devicePixelRatio || 1;
+    heat.width = Math.round(fit.w * dpr);
+    heat.height = Math.round(fit.h * dpr);
+    const ctx = heat.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, heat.width, heat.height);
+    ctx.drawImage(small, 0, 0, heat.width, heat.height);
+  }
+
+  function showHeat(on) {
+    heatToggle.setAttribute('aria-pressed', String(on));
+    heat.hidden = !on;
+    legend.hidden = !on;
+  }
+  heatToggle.addEventListener('click', () => showHeat(heatToggle.getAttribute('aria-pressed') !== 'true'));
+
+  function clearHeat() {
+    heatmap = null;
+    heatToggle.disabled = true;
+    showHeat(false);
+  }
+
+  /* ---------- Selecting, clearing and results ---------- */
+
+  function hideResult() {
+    result.hidden = true;
+    result.className = '';
+    truth.hidden = true;
+    viewer.classList.remove('pos');
+  }
+
+  function markSample(i) {
+    sampleList.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.i) === i)));
+  }
+
+  function select(file, sampleIndex = -1) {
+    if (!file) return;
+    if (!/^image\/(jpeg|png)$/.test(file.type)) {
+      showResult(false, 'Unsupported file', 'Please choose a JPG or PNG image.');
+      return;
+    }
+    selected = file;
+    sample = sampleIndex >= 0 ? SAMPLES[sampleIndex] : null;
+    markSample(sampleIndex);
+    if (preview.src) URL.revokeObjectURL(preview.src);
+    preview.src = URL.createObjectURL(file);
+    meta.textContent = file.name;
+    meta.hidden = false;
+    clearBtn.hidden = false;
+    viewer.classList.add('loaded');
+    viewer.removeAttribute('role');
+    viewer.setAttribute('aria-label', 'Chest X-ray viewer: ' + file.name + '. Scroll to zoom, drag to pan.');
+    pickText.textContent = 'Choose another';
+    analyze.disabled = false;
+    tools.disabled = false;
+    clearHeat();
+    resetView();
+    hideResult();
+  }
+
+  function clearImage() {
+    selected = null;
+    sample = null;
+    markSample(-1);
+    fileInput.value = '';
+    if (preview.src) URL.revokeObjectURL(preview.src);
+    preview.removeAttribute('src');
+    meta.hidden = true;
+    clearBtn.hidden = true;
+    viewer.classList.remove('loaded');
+    viewer.setAttribute('role', 'button');
+    viewer.setAttribute('aria-label', 'Choose or drop a chest X-ray image');
+    pickText.textContent = 'Choose image';
+    analyze.disabled = true;
+    tools.disabled = true;
+    clearHeat();
+    resetView();
+    hideResult();
+    viewer.focus();
+  }
+
+  function showResult(isPositive, verdict, explain) {
+    result.className = isPositive ? 'pos' : '';
+    viewer.classList.toggle('pos', isPositive);
+    $('verdict').textContent = verdict;
+    $('explain').textContent = explain;
+    truth.hidden = true;
+    result.hidden = false;
+  }
+
+  fileInput.addEventListener('change', () => select(fileInput.files[0]));
+
+  // Clicking or pressing Enter/Space on the empty viewer opens the file chooser
+  viewer.addEventListener('click', () => { if (!selected) fileInput.click(); });
+  viewer.addEventListener('keydown', e => {
+    if (!selected && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fileInput.click(); }
+  });
+
+  clearBtn.addEventListener('click', e => { e.stopPropagation(); clearImage(); });
+
+  ['dragenter', 'dragover'].forEach(t => viewer.addEventListener(t, e => { e.preventDefault(); viewer.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(t => viewer.addEventListener(t, e => { e.preventDefault(); viewer.classList.remove('over'); }));
+  viewer.addEventListener('drop', e => select(e.dataTransfer.files[0]));
+
+  sampleList.addEventListener('click', async e => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const i = Number(btn.dataset.i);
+    try {
+      const res = await fetch(SAMPLES[i].file);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      select(new File([blob], `Sample ${i + 1} (test set)`, { type: 'image/png' }), i);
+      runAnalysis();
+    } catch {
+      showResult(false, 'Could not load the sample', 'Check that PneumoDetect is still running, then try again.');
+    }
+  });
+
+  async function runAnalysis() {
+    if (!selected) return;
+    const file = selected, thisSample = sample;
+    analyze.disabled = true;
+    analyze.textContent = 'Analyzing…';
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      const res = await fetch('/predict', { method: 'POST', body });
+      const data = await res.json().catch(() => ({}));
+      if (file !== selected) return;  // the image was changed or removed while waiting
+      if (res.status === 422) {
+        showResult(false, "This doesn't look like a chest X-ray", data.detail);
+        return;
+      }
+      if (!res.ok) {
+        showResult(false, 'Something went wrong', data.detail || `The server returned an error (${res.status}).`);
+        return;
+      }
+      if (data.is_pneumonia) {
+        showResult(true, 'Pneumonia detected', 'The model found patterns in this X-ray that are consistent with pneumonia.');
+      } else {
+        showResult(false, 'No pneumonia detected', 'The model did not find patterns of pneumonia in this X-ray.');
+      }
+      if (thisSample) {
+        const right = thisSample.pneumonia === data.is_pneumonia;
+        truth.textContent = `In the dataset this X-ray is labelled ${thisSample.pneumonia ? 'pneumonia' : 'normal'}, ` +
+          `so the model got this one ${right ? 'right' : 'wrong'}.`;
+        truth.hidden = false;
+      }
+      if (data.heatmap) {
+        heatmap = data.heatmap;
+        drawHeat();
+        heatToggle.disabled = false;
+        showHeat(true);
+      }
+    } catch {
+      if (file === selected) showResult(false, 'Could not reach the server', 'Check that PneumoDetect is still running, then try again.');
+    } finally {
+      analyze.disabled = !selected;
+      analyze.textContent = 'Analyze';
+    }
+  }
+  analyze.addEventListener('click', runAnalysis);
+}
+</script>
+</body>
+</html>

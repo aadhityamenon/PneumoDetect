@@ -1,7 +1,10 @@
 # requirements.txt
 # imgaug: optional, only for the augmentation helpers in cleaned_script.py.
 # It does not work with NumPy 2, which current TensorFlow requires, so it is not installed by default.
-streamlit
+fastapi
+uvicorn[standard]
+python-multipart
+pillow
 pyngrok
 plotly
 seaborn
